@@ -14,9 +14,8 @@ RSS_FEEDS = [
 ]
 
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
-X_CLIENT_ID = os.environ["X_CLIENT_ID"]
-X_CLIENT_SECRET = os.environ["X_CLIENT_SECRET"]
-X_REFRESH_TOKEN = os.environ["X_REFRESH_TOKEN"]
+TELEGRAM_BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
+TELEGRAM_CHAT_ID = os.environ["TELEGRAM_CHAT_ID"]
 
 
 # ---------------- HELPERS ----------------
@@ -50,14 +49,15 @@ def generate_posts(news):
     client = genai.Client(api_key=GEMINI_API_KEY)
     prompt = f"""
 You are the social media strategist for 'Union of Indian Taxpayers' (@IN_TaxPayers, unionoftaxpayers.in).
-Write a high-engagement X (Twitter) post based on this Indian tax/policy update:
+Write high-engagement posts based on this Indian tax/policy update:
 
 Headline: {news['title']}
 Summary: {news['summary']}
 
 Return ONLY a valid JSON object (no markdown fences) with these exact keys:
-1. "x_post": A crisp, relatable X post (max 250 characters). NO external URLs. Start with a strong hook about pocket pain / taxpayer rights, end with a short engaging question + #TaxpayerRights #India.
-2. "x_reply": A 1-line auto-reply encouraging readers to read more and join at {WEBSITE_URL}.
+1. "x_post": Crisp, relatable X post (max 250 characters). NO external URLs. Start with a strong hook about pocket pain / taxpayer rights, end with a short engaging question + #TaxpayerRights #India.
+2. "x_reply": 1-line auto-reply encouraging readers to join at {WEBSITE_URL}.
+3. "linkedin_post": A professional, engaging LinkedIn post (120-160 words) with short paragraphs, actionable takeaway for salaried/middle-class taxpayers, a question at the end, and 3-4 hashtags.
 """
     response = client.models.generate_content(
         model="gemini-3.5-flash-lite",
@@ -71,45 +71,16 @@ Return ONLY a valid JSON object (no markdown fences) with these exact keys:
     return json.loads(raw.strip())
 
 
-def refresh_x_access_token():
-    url = "https://api.x.com/2/oauth2/token"
-    data = {
-        "grant_type": "refresh_token",
-        "refresh_token": X_REFRESH_TOKEN,
-        "client_id": X_CLIENT_ID,
+def send_telegram(text):
+    url = f"https://api.telegram.org/bot{TELEGRAM_BOT_TOKEN}/sendMessage"
+    payload = {
+        "chat_id": TELEGRAM_CHAT_ID,
+        "text": text,
+        "disable_web_page_preview": True,
     }
-    r = requests.post(
-        url,
-        data=data,
-        auth=(X_CLIENT_ID, X_CLIENT_SECRET),
-        headers={"Content-Type": "application/x-www-form-urlencoded"},
-        timeout=20,
-    )
-    if r.status_code != 200:
-        raise RuntimeError(f"Token refresh failed ({r.status_code}): {r.text}")
-    return r.json()["access_token"]
-
-
-def post_to_x(access_token, x_text, x_reply):
-    url = "https://api.x.com/2/tweets"
-    headers = {
-        "Authorization": f"Bearer {access_token}",
-        "Content-Type": "application/json",
-    }
-    # Main post
-    r1 = requests.post(url, headers=headers, json={"text": x_text}, timeout=20)
-    print(f"X Main Post: {r1.status_code} | {r1.text}")
-    if r1.status_code not in (200, 201):
-        return
-
-    tweet_id = r1.json()["data"]["id"]
-    # Auto-reply with website link
-    reply_payload = {
-        "text": x_reply,
-        "reply": {"in_reply_to_tweet_id": tweet_id},
-    }
-    r2 = requests.post(url, headers=headers, json=reply_payload, timeout=20)
-    print(f"X Auto-Reply: {r2.status_code} | {r2.text}")
+    r = requests.post(url, json=payload, timeout=20)
+    print(f"Telegram Status: {r.status_code} | {r.text}")
+    r.raise_for_status()
 
 
 # ---------------- MAIN ----------------
@@ -123,8 +94,13 @@ def main():
     print(f"Selected News: {news['title']}")
     content = generate_posts(news)
 
-    access_token = refresh_x_access_token()
-    post_to_x(access_token, content["x_post"], content["x_reply"])
+    msg = (
+        f"📰 NEWS:\n{news['title']}\n\n"
+        f"🐦 X POST (Copy-Paste):\n{content['x_post']}\n\n"
+        f"💬 X REPLY (With Link):\n{content['x_reply']}\n\n"
+        f"💼 LINKEDIN POST:\n{content['linkedin_post']}"
+    )
+    send_telegram(msg)
 
     history.append({
         "date": datetime.utcnow().isoformat(),
@@ -132,7 +108,7 @@ def main():
         "link": news["link"],
     })
     save_history(history)
-    print("Done! History updated.")
+    print("Done! Sent to Telegram and history updated.")
 
 
 if __name__ == "__main__":
